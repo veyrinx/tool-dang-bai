@@ -1,6 +1,6 @@
 {
   "name": "threads-studio-node",
-  "version": "1.2.5",
+  "version": "1.2.6",
   "private": true,
   "description": "Threads Studio - bản web Node.js chạy nội bộ: soạn, duyệt, đăng bài Threads, Facebook, Instagram, X, LinkedIn, Pinterest, YouTube, TikTok, Telegram, Discord, Mastodon, Bluesky và webhook",
   "license": "UNLICENSED",
@@ -24,6 +24,8 @@
     "scheduler:loop": "node lib/scheduler.js --loop",
     "test": "node --test test/*.test.js",
     "sync:bank": "node scripts/sync-caption-bank.js",
+    "import:neon": "node scripts/import-from-postgres.js",
+    "sync:neon": "node scripts/export-to-postgres.js",
     "auth:youtube": "node cli.js --auth youtube",
     "auth:tiktok": "node cli.js --auth tiktok",
     "auth:x": "node cli.js --auth x",
@@ -40,6 +42,7 @@
     "express": "^5.3.0",
     "multer": "^2.5.0",
     "node-sqlite3-wasm": "^0.8.61",
-    "sharp": "^0.35.6"
+    "sharp": "^0.35.6",
+    "pg": "^8.23.1"
   }
 }

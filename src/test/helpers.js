@@ -10,6 +10,8 @@ const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
 
+process.env.THREADS_STUDIO_DB = "sqlite";
+
 const CAPTION_FIXTURE = `# Kho caption test
 
 ### #1 – Đốt tiền khoá học (thông điệp gốc)
@@ -149,6 +151,7 @@ function seedAccount(core, extra = {}) {
     min_gap: 0,
     auto_mode: 0,
     post_windows: "",
+    auto_slots: "",
     topic_tag: "",
     first_comment: "",
     paused_until: "",
@@ -158,10 +161,10 @@ function seedAccount(core, extra = {}) {
   };
   const info = core.db().run(
     "INSERT INTO accounts (label, username, threads_user_id, token, enabled, per_hour, per_day, " +
-    "min_gap, auto_mode, post_windows, topic_tag, first_comment, paused_until, blur_auto, auto_targets, created_at) " +
-    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+    "min_gap, auto_mode, post_windows, auto_slots, topic_tag, first_comment, paused_until, blur_auto, auto_targets, created_at) " +
+    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
     [values.label, values.username, values.threads_user_id, values.token, values.enabled, values.per_hour,
-      values.per_day, values.min_gap, values.auto_mode, values.post_windows, values.topic_tag,
+      values.per_day, values.min_gap, values.auto_mode, values.post_windows, values.auto_slots, values.topic_tag,
       values.first_comment, values.paused_until, values.blur_auto, values.auto_targets, core.now()]
   );
   return Number(info.lastInsertRowid);

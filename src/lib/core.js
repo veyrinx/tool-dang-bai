@@ -10,6 +10,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const sharp = require("sharp");
 const { sleep, localIso, todayIso, crc32 } = require("./util");
+const { openDatabase } = require("./db");
 
 const ROOT = path.resolve(__dirname, "..", "..");
 // Thư mục dữ liệu chỉnh được bằng biến môi trường; mặc định là <repo>/data.
@@ -74,8 +75,11 @@ const QUESTION_CTAS = [
 
 // Mặc định cho các cài đặt mới của từng tài khoản
 const DEFAULT_WINDOWS = "11:00-14:00,19:30-01:00"; // giờ vàng: trưa và 19h30 tới 1h sáng
+const MAX_AUTO_SLOTS = 12;
+const BANK_MAX_USES = Math.max(1, parseInt(process.env.THREADS_BANK_MAX_USES || "3", 10));
+const BANK_COOLDOWN_DAYS = Math.max(0, parseInt(process.env.THREADS_BANK_COOLDOWN_DAYS || "3", 10));
 const ACCOUNT_EXTRA = {
-  post_windows: DEFAULT_WINDOWS, topic_tag: "CapCut", first_comment: "",
+  post_windows: DEFAULT_WINDOWS, auto_slots: "", topic_tag: "CapCut", first_comment: "",
   paused_until: "", blur_auto: 1, auto_targets: "threads",
 };
 const THREAD_SEP = "\n---\n"; // trong ô soạn bài, các phần của chuỗi bài ngăn nhau bằng một dòng ---
@@ -93,78 +97,11 @@ class PostError extends Error {}
 
 let _db = null;
 
-function openDatabase(file) {
-  try {
-    const { DatabaseSync } = require("node:sqlite");
-    const native = new DatabaseSync(file);
-    const args = (values) => (Array.isArray(values) ? values : values == null ? [] : [values]);
-    return {
-      exec: (sql) => native.exec(sql),
-      run: (sql, values) => native.prepare(sql).run(...args(values)),
-      all: (sql, values) => native.prepare(sql).all(...args(values)),
-      get: (sql, values) => native.prepare(sql).get(...args(values)),
-      close: () => native.close(),
-    };
-  } catch (err) {
-    if (err.code !== "ERR_UNKNOWN_BUILTIN_MODULE" && err.code !== "MODULE_NOT_FOUND") throw err;
-    const { Database } = require("node-sqlite3-wasm");
-    return new Database(file);
-  }
-}
-
 function db() {
   if (_db) return _db;
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  const con = openDatabase(DB_FILE);
-  con.exec(`CREATE TABLE IF NOT EXISTS posts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    text TEXT NOT NULL,
-    angle TEXT DEFAULT '',
-    image TEXT DEFAULT '',
-    status TEXT NOT NULL DEFAULT 'draft',
-    created_at TEXT, approved_at TEXT, posted_at TEXT,
-    thread_id TEXT DEFAULT '', permalink TEXT DEFAULT '',
-    views INTEGER, likes INTEGER, replies INTEGER, reposts INTEGER, quotes INTEGER,
-    metrics_at TEXT, error TEXT DEFAULT '')`);
-  con.exec(`CREATE TABLE IF NOT EXISTS images (
-    name TEXT PRIMARY KEY, public_url TEXT DEFAULT '', added_at TEXT)`);
-  con.exec("CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT)");
-  con.exec(`CREATE TABLE IF NOT EXISTS accounts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    label TEXT DEFAULT '', username TEXT DEFAULT '', threads_user_id TEXT DEFAULT '',
-    token TEXT NOT NULL, enabled INTEGER DEFAULT 1,
-    per_hour INTEGER, per_day INTEGER, min_gap INTEGER, auto_mode INTEGER,
-    created_at TEXT, error TEXT DEFAULT '')`);
-  con.exec(`CREATE TABLE IF NOT EXISTS post_targets (
-    post_id INTEGER NOT NULL,
-    platform TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'pending',
-    external_id TEXT DEFAULT '', permalink TEXT DEFAULT '',
-    error TEXT DEFAULT '', posted_at TEXT,
-    PRIMARY KEY (post_id, platform))`);
-  con.exec(`CREATE TABLE IF NOT EXISTS platform_accounts (
-    id INTEGER PRIMARY KEY AUTOINCREMENT,
-    platform TEXT NOT NULL,
-    label TEXT DEFAULT '',
-    config TEXT DEFAULT '{}',
-    enabled INTEGER DEFAULT 1,
-    created_at TEXT)`);
-  const cols = new Set(con.all("PRAGMA table_info(posts)").map((r) => r.name));
-  if (!cols.has("account_id")) con.exec("ALTER TABLE posts ADD COLUMN account_id INTEGER DEFAULT 1");
-  if (!cols.has("targets")) con.exec("ALTER TABLE posts ADD COLUMN targets TEXT DEFAULT 'threads'");
-  if (!cols.has("target_accounts")) con.exec("ALTER TABLE posts ADD COLUMN target_accounts TEXT DEFAULT ''");
-  if (!cols.has("video")) con.exec("ALTER TABLE posts ADD COLUMN video TEXT DEFAULT ''");
-  if (!cols.has("thread_parts")) con.exec("ALTER TABLE posts ADD COLUMN thread_parts TEXT DEFAULT ''");
-  if (!cols.has("spoiler")) con.exec("ALTER TABLE posts ADD COLUMN spoiler INTEGER DEFAULT 0");
-  const acols = new Set(con.all("PRAGMA table_info(accounts)").map((r) => r.name));
-  for (const [name, ddl] of [
-    ["post_windows", "TEXT"], ["topic_tag", "TEXT"], ["first_comment", "TEXT"],
-    ["paused_until", "TEXT"], ["blur_auto", "INTEGER"], ["auto_targets", "TEXT DEFAULT 'threads'"],
-  ]) {
-    if (!acols.has(name)) con.exec(`ALTER TABLE accounts ADD COLUMN ${name} ${ddl}`);
-  }
-  _db = con;
-  return con;
+  _db = openDatabase(DB_FILE);
+  return _db;
 }
 
 function closeDb() {
@@ -196,6 +133,45 @@ function parseWindows(text) {
     out.push([((h1 * 60 + m1) % 1440), ((h2 * 60 + m2) % 1440)]);
   }
   return out;
+}
+
+function formatMinute(min) {
+  return `${String(Math.floor(min / 60)).padStart(2, "0")}:${String(min % 60).padStart(2, "0")}`;
+}
+
+function parseSlots(text) {
+  /** Khung giờ tự đăng dạng '08:00,12:00,20:00', trả về phút trong ngày đã sắp xếp và bỏ trùng. */
+  const out = [];
+  for (let part of String(text || "").replace(/;/g, ",").split(",")) {
+    part = part.trim();
+    if (!part) continue;
+    const m = part.match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) throw new PostError(`Khung giờ không đúng dạng: '${part}'. Ví dụ đúng: 08:00,12:00,20:00`);
+    const h = Number(m[1]), mi = Number(m[2]);
+    if (h > 23 || mi > 59) throw new PostError(`Khung giờ không hợp lệ: '${part}'.`);
+    out.push(h * 60 + mi);
+  }
+  const unique = [...new Set(out)].sort((a, b) => a - b);
+  if (unique.length > MAX_AUTO_SLOTS) throw new PostError(`Chỉ đặt tối đa ${MAX_AUTO_SLOTS} khung giờ mỗi tài khoản.`);
+  return unique;
+}
+
+function slotState(acc, when = new Date()) {
+  /** Trạng thái khung giờ tự đăng: mỗi khung tối đa 1 bài/ngày. */
+  const slots = parseSlots(withDefaults({ ...acc }).auto_slots);
+  if (!slots.length) return { configured: false, due: false };
+  const m = when.getHours() * 60 + when.getMinutes();
+  let idx = -1;
+  for (let i = 0; i < slots.length; i++) if (slots[i] <= m) idx = i;
+  if (idx < 0) return { configured: true, due: false, next: formatMinute(slots[0]) };
+  const start = slots[idx];
+  const label = formatMinute(start);
+  const day = todayIso(when);
+  const posted = db().get(
+    "SELECT COUNT(*) AS c FROM posts WHERE account_id=? AND status='posted' AND posted_at >= ?",
+    [acc.id, `${day}T${label}:00`]
+  ).c;
+  return { configured: true, due: posted === 0, label, posted_at: posted ? `${day}T${label}:00` : "" };
 }
 
 function inPostWindow(acc, when = new Date()) {
@@ -413,6 +389,10 @@ async function updateAccount(aid, values) {
     parseWindows(wins); // báo lỗi nếu sai dạng
     con.run("UPDATE accounts SET post_windows=? WHERE id=?", [wins, aid]);
   }
+  if ("auto_slots" in values) {
+    const slots = parseSlots(values.auto_slots).map(formatMinute).join(",");
+    con.run("UPDATE accounts SET auto_slots=? WHERE id=?", [slots, aid]);
+  }
   if ("topic_tag" in values) {
     const tag = String(values.topic_tag || "").trim().replace(/^#/, "").replace(/\./g, "").replace(/&/g, "").slice(0, 50);
     con.run("UPDATE accounts SET topic_tag=? WHERE id=?", [tag, aid]);
@@ -568,27 +548,36 @@ function problems(text, hasImages = false) {
   return errs;
 }
 
-function bankPick() {
-  /** Lấy bài viết sẵn chưa từng dùng ở bất kỳ tài khoản nào, theo thứ tự trong file.
-   * Khi đã dùng hết, lấy lại bài cũ lâu nhất để kho không bao giờ cạn. */
-  const rows = db().all("SELECT id, text FROM posts ORDER BY id DESC");
+function bankPick(options = {}) {
+  /** Lấy bài viết sẵn chưa từng dùng; khi đã dùng hết thì chỉ dùng lại bài cũ
+   * nếu chưa vượt số lần tối đa và đã qua thời gian chờ. Quá nhiều thì trả null
+   * để lịch tự ghép caption mới, tránh lặp nội dung. */
+  const maxUses = options.maxUses ?? BANK_MAX_USES;
+  const cooldownDays = options.cooldownDays ?? BANK_COOLDOWN_DAYS;
+  const rows = db().all("SELECT id, text, created_at FROM posts ORDER BY id DESC");
   const used = new Set(rows.map((r) => r.text));
   const usedFirst = new Set(rows.map((r) => firstLine(r.text)));
+  const stats = new Map();
+  for (const r of rows) {
+    const key = firstLine(r.text);
+    const s = stats.get(key) || { count: 0, lastUsed: 0 };
+    s.count += 1;
+    s.lastUsed = Math.max(s.lastUsed, Date.parse(r.created_at || "") || 0);
+    stats.set(key, s);
+  }
   const bank = loadBank();
   const fresh = bank.filter((c) => !used.has(c.text) && !usedFirst.has(firstLine(c.text)));
   if (fresh.length) return fresh[0];
   if (!bank.length) return null;
-  const lastUse = new Map();
-  for (const r of rows) {
-    const first = firstLine(r.text);
-    if (!lastUse.has(first)) lastUse.set(first, r.id);
-  }
-  let best = bank[0], bestId = Infinity;
+  const cutoff = Date.now() - cooldownDays * 86400 * 1000;
+  let best = null, bestUsed = Infinity;
   for (const c of bank) {
-    const id = lastUse.get(firstLine(c.text));
-    const usedAt = id === undefined ? 0 : id;
-    if (usedAt < bestId) { best = c; bestId = usedAt; }
+    const s = stats.get(firstLine(c.text));
+    if (s && (s.count >= maxUses || s.lastUsed > cutoff)) continue;
+    const usedAt = s ? s.lastUsed : 0;
+    if (usedAt < bestUsed) { best = c; bestUsed = usedAt; }
   }
+  if (!best) return null;
   return { ...best, recycled: true };
 }
 
@@ -669,7 +658,7 @@ function setting(key, value) {
     const r = con.get("SELECT value FROM settings WHERE key=?", [key]);
     return r ? r.value : null;
   }
-  con.run("INSERT OR REPLACE INTO settings (key, value) VALUES (?,?)", [key, value]);
+  con.run("INSERT INTO settings (key, value) VALUES (?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", [key, value]);
   return null;
 }
 
@@ -684,7 +673,8 @@ function cachedUpload(filePath) {
 }
 
 function saveUpload(filePath, url) {
-  db().run("INSERT OR REPLACE INTO upload_cache (name, mtime, url, uploaded_at) VALUES (?,?,?,?)",
+  db().run("INSERT INTO upload_cache (name, mtime, url, uploaded_at) VALUES (?,?,?,?) " +
+    "ON CONFLICT(name) DO UPDATE SET mtime=excluded.mtime, url=excluded.url, uploaded_at=excluded.uploaded_at",
     [path.basename(filePath), fs.statSync(filePath).mtimeMs / 1000, url, now()]);
 }
 
@@ -851,6 +841,7 @@ async function publishPost(postId) {
   const acc = getAccount(p.account_id || defaultAccountId());
   if (!acc.enabled) throw new PostError(`Tài khoản @${acc.username} đang tạm tắt.`);
   const token = acc.token;
+  if (!token) throw new PostError(`Tài khoản @${acc.username || acc.id} chưa có token Threads. Vào tab Tài khoản để nhập lại token.`);
   let images = existingImages(splitImages(p.image)).slice(0, MAX_IMAGES);
   const errs = problems(p.text, images.length > 0);
   for (const [i, part] of splitParts(p.thread_parts).entries()) {
@@ -1157,10 +1148,9 @@ function makeAutoPost(aid) {
   const weights = styleWeights(aid);
   const style = weightedChoice(Object.keys(weights), Object.values(weights));
 
-  if (style === "Bài tuyển dài") {
-    const c = bankPick();
-    if (c) return [`Tự động – ${c.title}`, c.text, randomImages(), []];
-  }
+  // Ưu tiên bài viết sẵn; khi đã dùng nhiều lần thì mới ghép caption mới.
+  const c = bankPick();
+  if (c) return [`Tự động – ${c.title}`, c.text, randomImages(), []];
   for (let i = 0; i < 80; i++) {
     const r = generator.generate({ style });
     if (!r) continue;
@@ -1175,9 +1165,10 @@ function makeAutoPost(aid) {
 
 async function autoPost(aid) {
   /** Dùng cho lịch tự đăng khi hàng chờ của tài khoản trống và tài khoản đang bật Tự động đăng. */
+  const acc = getAccount(aid);
+  if (!acc.token) throw new PostError(`Tài khoản @${acc.username || acc.id} chưa có token Threads. Vào tab Tài khoản để nhập lại token.`);
   checkLimits(aid); // kiểm tra trước để không tạo bài thừa khi đang chạm giới hạn
   const [angle, text, images, parts] = makeAutoPost(aid);
-  const acc = getAccount(aid);
   // Mẹo viral: ảnh mờ khiến người lướt dừng lại -> làm mờ ảnh ở bài khoe kết quả nếu tài khoản bật
   const spoiler = acc.blur_auto && images.length && ["Khoe ngắn", "Tổng kết tuần"].includes(styleOf(angle)) ? 1 : 0;
   // Tự động đăng không có video, nên bỏ YouTube/TikTok khỏi danh sách kênh tự đăng.
@@ -1206,7 +1197,7 @@ module.exports = {
   PostError, db, closeDb, now, firstLine,
   DATA_DIR, DB_FILE, TOKEN_FILE, IMAGE_DIR, IMGBB_KEY_FILE, CAPTION_FILE, VIDEO_DIR,
   VIDEO_EXT, PLATFORMS, MAX_CHARS, MAX_IMAGES, THREAD_SEP, DEFAULT_SETTINGS, NEW_ACCOUNT_SETTINGS,
-  parseWindows, inPostWindow, isPaused,
+  parseWindows, inPostWindow, isPaused, parseSlots, slotState, formatMinute,
   splitImages, existingImages, splitTargets, cleanTargets, cleanTargetAccounts, targetProblems,
   listVideos, existingVideos, readToken, readTokenFile,
   listAccounts, getAccount, defaultAccountId, addAccount, updateAccount, deleteAccount,

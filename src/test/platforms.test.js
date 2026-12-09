@@ -15,6 +15,7 @@ const { test, before, after } = require("node:test");
 const sharp = require("sharp");
 
 const DATA = fs.mkdtempSync(path.join(os.tmpdir(), "ts-platforms-"));
+process.env.THREADS_STUDIO_DB = "sqlite";
 process.env.THREADS_STUDIO_DATA_DIR = DATA;
 process.env.THREADS_STUDIO_CAPTION_FILE = path.join(DATA, "caption.md");
 

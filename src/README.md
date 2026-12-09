@@ -1,15 +1,15 @@
 # Threads Studio — bản Node.js (web nội bộ)
 
 Bản viết lại backend bằng **Node.js**, chạy web trên máy hoặc trong mạng nội bộ, không cần Python.
-Giao diện và toàn bộ API giữ nguyên như bản Flask (`tool/`), dùng chung schema `data.db`, nên có thể
-chuyển qua lại giữa hai bản mà không mất dữ liệu.
+Giao diện và toàn bộ API giữ nguyên như bản Flask (`tool/`). Database mặc định là **Postgres/Neon**
+qua `DATABASE_URL`; có thể chuyển sang SQLite `data.db` bằng `THREADS_STUDIO_DB=sqlite`.
 
 Ngoài Threads, Facebook Page, YouTube, TikTok, bản Node còn đăng được lên **Instagram**, **X (Twitter)**,
 **LinkedIn**, **Pinterest**, **Telegram**, **Discord**, **Mastodon**, **Bluesky** và **webhook** tổng quát
 (n8n/Make/Zapier) — tất cả qua API chính thức, 13 nền tảng.
 
 - Server: Express 5
-- SQLite: `node-sqlite3-wasm` (WASM, không cần biên dịch native)
+- Database: `pg` cho Neon/Postgres, `node-sqlite3-wasm` cho SQLite local
 - Ảnh: `sharp` (tự xoay theo EXIF, thu nhỏ 1920px, đổi JPEG trước khi tải lên ImgBB/Litterbox)
 - Upload: `multer`
 
@@ -23,7 +23,10 @@ npm install
 npm start
 ```
 
-Mở http://127.0.0.1:5050. Lần đầu chạy, tool tự tạo thư mục dữ liệu và `data.db`.
+Mở http://127.0.0.1:5050. Tool tự tạo bảng/cột còn thiếu khi kết nối database lần đầu.
+
+Mặc định Node đọc/ghi trực tiếp **Neon/Postgres** nếu `.env` ở thư mục gốc repo có `DATABASE_URL`.
+Không có `DATABASE_URL` (hoặc đặt `THREADS_STUDIO_DB=sqlite`) thì dùng SQLite tại `<repo>/data/data.db`.
 
 Trên Windows có thể bấm đúp `Mo_Tool_Node.bat` ở thư mục gốc repo.
 
@@ -37,11 +40,16 @@ Máy khác trong LAN mở `http://<IP-máy-chạy>:5050`. Lưu ý:
 
 - Tool **không có đăng nhập**. Chỉ mở trong mạng nội bộ tin cậy, đừng forward cổng ra Internet.
 - Mở firewall cho cổng đang dùng nếu máy khác không vào được.
-- Token của mọi nền tảng nằm dạng chữ trong thư mục dữ liệu, không đưa lên git.
+- Token Threads nằm trong database (Neon/SQLite); token các nền tảng khác nằm trong thư mục dữ liệu.
+  Không commit `.env` hoặc database lên git.
 
 ## Dữ liệu
 
-Mặc định: `<repo>/data/` (ngoài mã nguồn).
+Mặc định: **Neon/Postgres** nếu có `DATABASE_URL` trong `.env` (đặt ở thư mục gốc repo hoặc `node/.env`).
+Không có thì dùng SQLite `<repo>/data/data.db`; ép SQLite bằng `THREADS_STUDIO_DB=sqlite`.
+
+Ảnh, video, token file và log vẫn nằm trong thư mục dữ liệu local (`<repo>/data/`); chỉ bài viết,
+tài khoản và cài đặt nằm trong database.
 
 | Thư mục / file | Nội dung |
 | --- | --- |
@@ -76,6 +84,28 @@ Muốn dùng chung dữ liệu với bản Python (dữ liệu đang nằm trong
 ```bash
 npm start -- --data-dir ../tool
 ```
+
+Chuyển dữ liệu cũ từ Postgres/Neon về `data.db` (đặt `DATABASE_URL` trong `.env` ở thư mục gốc repo).
+Các lệnh này luôn dùng SQLite local, kể cả khi Node đang chạy trực tiếp bằng Neon:
+
+```bash
+npm run import:neon -- --dry-run   # xem trước số dòng
+npm run import:neon               # chép khi data.db đang trống
+npm run import:neon -- --force    # xoá dữ liệu cũ trong data.db rồi chép lại
+```
+
+Script chép bài viết, tài khoản, lịch sử đăng và cài đặt. Nếu database cũ không lưu token thì tài khoản
+được tạo với token rỗng — mở web và nhập lại token trước khi bật tự đăng.
+
+Đẩy dữ liệu từ `data.db` lên Neon (upsert theo id, không xoá dữ liệu chỉ có trên Neon):
+
+```bash
+npm run sync:neon -- --dry-run   # xem trước
+npm run sync:neon               # đẩy bài mới/cập nhật bài trùng id
+```
+
+Script tự thêm cột `auto_slots` nếu Neon chưa có và giữ token đang có trên Neon khi token local để trống.
+Khi Node đang dùng Neon trực tiếp thì không cần chạy `sync:neon` sau mỗi thao tác trên web.
 
 ## Cấp quyền / kết nối kênh
 
@@ -143,7 +173,8 @@ Port OAuth mặc định: YouTube `8765`, TikTok `8766`, X `8767`, LinkedIn `876
 
 ## Lịch tự đăng
 
-Bản Node có sẵn scheduler, không cần file PowerShell:
+`npm start` chạy sẵn lịch tự đăng trong tiến trình web, tự kiểm tra mỗi 5 phút
+(tắt bằng `--no-scheduler`, đổi bằng `--scheduler-interval <phút>`). Vẫn có thể chạy riêng:
 
 ```bash
 # Chạy một lần (dùng cho cron / Task Scheduler, giống post_scheduled.py)
@@ -152,6 +183,11 @@ npm run scheduler
 # Chạy liên tục, tự kiểm tra mỗi 12 phút
 npm run scheduler:loop
 ```
+
+Mỗi tài khoản có thể đặt tối đa 6 **Khung giờ tự đăng** trong tab Tài khoản.
+Mỗi khung chỉ đăng tối đa 1 bài/ngày (bài đã duyệt hoặc bài tự tạo), bỏ trống để dùng **Giờ vàng** như cũ.
+Bài tự đăng lấy bài viết sẵn trước; khi một bài đã dùng đủ số lần hoặc chưa qua thời gian chờ thì tự ghép caption mới,
+kèm 1–2 ảnh ngẫu nhiên trong kho ảnh.
 
 Ví dụ cron kiểm tra mỗi 12 phút:
 
@@ -178,6 +214,8 @@ node cli.js [tùy chọn]
 --board-id <id>       Pinterest: chọn board, bỏ qua bước chọn
 --chat-id <id>        Telegram: chat ID hoặc @username kênh
 --manual              Dán URL callback thủ công khi cấp quyền
+--no-scheduler        Không chạy lịch tự đăng kèm web
+--scheduler-interval <phút>  Khoảng cách kiểm tra lịch (mặc định 5)
 --no-browser          Không tự mở trình duyệt
 ```
 
@@ -187,7 +225,10 @@ node cli.js [tùy chọn]
 | --- | --- |
 | `HOST` | Địa chỉ bind, mặc định `127.0.0.1` |
 | `PORT` | Cổng web, mặc định `5050` |
-| `THREADS_STUDIO_DATA_DIR` | Thư mục dữ liệu |
+| `DATABASE_URL` | Chuỗi kết nối Postgres/Neon; có biến này thì Node dùng Neon trực tiếp |
+| `THREADS_STUDIO_DB` | `sqlite` để buộc dùng SQLite local thay vì Neon |
+| `THREADS_STUDIO_DB_TIMEOUT_MS` | Thời gian chờ một truy vấn Neon, mặc định `120000` ms |
+| `THREADS_STUDIO_DATA_DIR` | Thư mục dữ liệu (ảnh, video, token file, log) |
 | `THREADS_STUDIO_CAPTION_FILE` | Đường dẫn `02_Caption_tuyen_creator.md` |
 | `MAX_UPLOAD_MB` | Giới hạn upload, mặc định 4096 MB |
 | `YOUTUBE_PRIVACY` | `public` (mặc định), `unlisted`, `private` |
@@ -208,6 +249,8 @@ node cli.js [tùy chọn]
 | `LITTERBOX_URL`, `IMGBB_API` | Đổi dịch vụ lưu ảnh/video tạm (dùng khi test) |
 | `THREADS_API_BASE` | Đổi Threads Graph API base, mặc định `https://graph.threads.net/v1.0` (dùng khi test mock) |
 | `THREADS_WAIT_MS`, `THREADS_POLL_MS` | Thời gian chờ container Threads xử lý, mặc định `3000` / `5000` ms (test đặt `0` / `10`) |
+| `THREADS_BANK_MAX_USES` | Số lần tối đa dùng lại một bài viết sẵn, mặc định `3` |
+| `THREADS_BANK_COOLDOWN_DAYS` | Số ngày chờ trước khi dùng lại bài viết sẵn, mặc định `3` |
 | `GRAPH_BASE`, `X_API_BASE`, `LINKEDIN_API_BASE`, `PINTEREST_API_BASE`, `TELEGRAM_API_BASE`, `TIKTOK_API_BASE` | Đổi API base (dùng khi test mock) |
 
 ## Kiểm thử
@@ -215,6 +258,8 @@ node cli.js [tùy chọn]
 ```bash
 npm test
 ```
+
+Sau khi sửa `02_Caption_tuyen_creator.md`, chạy `npm run sync:bank` để cập nhật bản nhúng dùng khi deploy thiếu file gốc. Khi chạy trên Vercel (`VERCEL=1`), `/api/secrets` bị chặn để không lộ token trên bản công khai.
 
 Test dùng mock HTTP server, không gọi Internet và không cần token thật:
 
@@ -234,12 +279,12 @@ Giữ nguyên 100% endpoint của bản Flask: `/api/state`, `/api/posts`, `/api
 
 ## Khác biệt so với bản Python
 
-- Dữ liệu mặc định ở `<repo>/data` thay vì ngay trong `tool/`.
+- Dữ liệu mặc định ở `<repo>/data` (ảnh/video/token nền tảng); database mặc định là Neon/Postgres nếu có `DATABASE_URL`.
 - Ảnh được xử lý bằng `sharp` thay vì Pillow.
-- Scheduler chạy bằng `node lib/scheduler.js` (một lần) hoặc `--loop` (liên tục).
+- Scheduler chạy bằng `node lib/scheduler.js` (một lần) hoặc `--loop` (liên tục), hoặc tự chạy kèm web.
 - OAuth chạy qua `node cli.js --auth ...` thay vì `python yt_auth.py` / `python tiktok_auth.py`.
 - Bản Node đăng thêm Instagram, X, LinkedIn, Pinterest, Telegram, Discord, Mastodon, Bluesky và webhook; bản Python chỉ có Threads/Facebook/YouTube/TikTok.
-- Schema `data.db` giữ nguyên, bao gồm các cột mới (`account_id`, `targets`, `video`, `thread_parts`, `spoiler`, `auto_targets`).
+- Schema SQLite tương thích `data.db` của bản Python, có thêm các cột (`account_id`, `targets`, `video`, `thread_parts`, `spoiler`, `auto_targets`, `auto_slots`).
 
 ## Lỗi thường gặp
 

@@ -30,6 +30,8 @@ before(async () => {
   process.env.THREADS_STUDIO_CAPTION_FILE = path.join(DATA, "caption.md");
   process.env.THREADS_WAIT_MS = "0";
   process.env.THREADS_POLL_MS = "10";
+  process.env.THREADS_BANK_MAX_USES = "3";
+  process.env.THREADS_BANK_COOLDOWN_DAYS = "0";
   mock = await helpers.startMockThreads();
   process.env.THREADS_API_BASE = mock.base + "/v1.0";
   core = require("../lib/core");
@@ -79,6 +81,7 @@ test("trang chủ và trạng thái ban đầu", async () => {
   assert.equal(s.json.data_dir, DATA);
   assert.equal(s.json.bank_left, 2);
   assert.equal(s.json.bank_total, 2);
+  assert.equal(s.json.bank_overused, false);
   assert.equal(s.json.secrets_allowed, true);
   assert.deepEqual(s.json.accounts, []);
   assert.ok(Array.isArray(s.json.platform_configs.telegram.fields));
@@ -106,14 +109,17 @@ test("thêm tài khoản Threads, chặn trùng và cập nhật cài đặt", a
 
   const bad = await api("PUT", `/api/accounts/${accountId}`, { post_windows: "sai" });
   assert.equal(bad.status, 400);
+  const badSlots = await api("PUT", `/api/accounts/${accountId}`, { auto_slots: "25:00" });
+  assert.equal(badSlots.status, 400);
 
   const updated = await api("PUT", `/api/accounts/${accountId}`, {
-    label: "Tài khoản API 2", post_windows: "00:00-23:59", topic_tag: "#CapCut",
-    first_comment: "Nhóm miễn phí: https://zalo.me/g/test", auto_targets: "threads|facebook",
+    label: "Tài khoản API 2", post_windows: "00:00-23:59", auto_slots: "20:00,08:00,12:30",
+    topic_tag: "#CapCut", first_comment: "Nhóm miễn phí: https://zalo.me/g/test", auto_targets: "threads|facebook",
   });
   assert.equal(updated.status, 200);
   const after = (await api("GET", "/api/accounts")).json.accounts.find((a) => a.id === accountId);
   assert.equal(after.label, "Tài khoản API 2");
+  assert.equal(after.auto_slots, "08:00,12:30,20:00");
   assert.equal(after.topic_tag, "CapCut");
   assert.equal(after.auto_targets, "threads|facebook");
 
@@ -164,6 +170,17 @@ test("kho caption hết thì dùng lại bài cũ, không lỗi", async () => {
   assert.equal(r.status, 200);
   assert.equal(r.json.recycled, true);
   assert.ok(r.json.text);
+
+  for (const c of core.loadBank()) {
+    for (let i = 0; i < 2; i++) helpers.seedPost(core, { text: c.text, account_id: accountId, status: "draft" });
+  }
+  const over = await api("POST", "/api/bank");
+  assert.equal(over.status, 200);
+  assert.equal(over.json.empty, true);
+  assert.equal(over.json.overused, true);
+  assert.match(over.json.error, /quá nhiều/);
+  const stateOver = await api("GET", "/api/state");
+  assert.equal(stateOver.json.bank_overused, true);
 });
 
 test("tải ảnh lên kho và chặn xoá ảnh đang gắn vào bài", async () => {

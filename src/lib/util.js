@@ -16,8 +16,8 @@ function localIso(date = new Date()) {
     `T${pad2(date.getHours())}:${pad2(date.getMinutes())}:${pad2(date.getSeconds())}`;
 }
 
-function todayIso() {
-  return localIso().slice(0, 10);
+function todayIso(date = new Date()) {
+  return localIso(date).slice(0, 10);
 }
 
 /** Bỏ dấu tiếng Việt và ký tự lạ, gần giống secure_filename của Werkzeug. */

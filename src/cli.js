@@ -31,6 +31,8 @@ Tùy chọn:
   --board-id <id>       (Pinterest) chọn board đăng bài, bỏ qua bước chọn tương tác
   --chat-id <id>        (Telegram) chat ID hoặc @username kênh
   --manual              Dán URL callback thủ công khi cấp quyền
+  --no-scheduler        Không chạy lịch tự đăng kèm web
+  --scheduler-interval <phút>  Khoảng cách kiểm tra lịch (mặc định 5)
   --no-browser          Không tự mở trình duyệt
   -v, --version         In phiên bản
   -h, --help            In trợ giúp
@@ -57,6 +59,8 @@ function parseArgs(argv) {
     boardId: "",
     chatId: "",
     manual: false,
+    noScheduler: false,
+    schedulerInterval: 5,
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -75,6 +79,10 @@ function parseArgs(argv) {
       out.noBrowser = true;
     } else if (a === "--manual") {
       out.manual = true;
+    } else if (a === "--no-scheduler") {
+      out.noScheduler = true;
+    } else if (a === "--scheduler-interval" || a.startsWith("--scheduler-interval=")) {
+      out.schedulerInterval = Number(value());
     } else if (a === "--auth" || a.startsWith("--auth=")) {
       const v = value();
       if (!AUTH_PLATFORMS.includes(v)) throw new Error("--auth chỉ nhận: " + AUTH_PLATFORMS.join(", "));
@@ -106,10 +114,14 @@ function parseArgs(argv) {
     if (!Number.isInteger(ap) || ap < 1 || ap > 65535) throw new Error("--auth-port phải là số từ 1 đến 65535");
     out.authPort = ap;
   }
+  if (!Number.isFinite(out.schedulerInterval) || out.schedulerInterval < 1) {
+    throw new Error("--scheduler-interval phải là số phút từ 1 trở lên");
+  }
   return out;
 }
 
 async function main() {
+  require("./lib/env").loadEnv();
   const opts = parseArgs(process.argv.slice(2));
   if (opts.dataDir) process.env.THREADS_STUDIO_DATA_DIR = path.resolve(opts.dataDir);
   if (opts.host) process.env.HOST = opts.host;
@@ -164,6 +176,10 @@ async function main() {
     port: Number(opts.port),
     noBrowser: opts.noBrowser,
   });
+  if (!opts.noScheduler) {
+    const { startLoop } = require("./lib/scheduler");
+    startLoop(opts.schedulerInterval);
+  }
 }
 
 main().catch((e) => {

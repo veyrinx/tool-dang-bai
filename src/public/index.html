@@ -312,7 +312,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 
 <script>
 const $ = s => document.querySelector(s);
-let S = {posts: [], images: [], videos: [], platforms: {}, angles: [], bank_left: 0, bank_total: 0, platform_accounts: [], secrets: null, secrets_allowed: true};
+let S = {posts: [], images: [], videos: [], platforms: {}, angles: [], bank_left: 0, bank_total: 0, bank_overused: false, platform_accounts: [], secrets: null, secrets_allowed: true};
 let cur = {angle: "", images: [], targets: ["threads"], video: "", accounts: {}};
 let editing = null, editImages = [], editTargets = [], editVideo = "", editAccounts = {};
 
@@ -503,10 +503,10 @@ async function load() {
   if (sel.options.length === 1) S.angles.forEach(a => sel.add(new Option(a, a)));
   const ss = $("#style");
   if (!ss.options.length) S.styles.forEach(s => ss.add(new Option("Công thức: " + s, s)));
-  $("#bank-left").textContent = S.bank_left ? `(còn ${S.bank_left})` : (S.bank_total ? "(dùng lại bài cũ)" : "(kho trống)");
+  $("#bank-left").textContent = S.bank_left ? `(còn ${S.bank_left})` : (S.bank_overused ? "(đã dùng hết)" : (S.bank_total ? "(dùng lại bài cũ)" : "(kho trống)"));
   const bankBtn = $("#btn-bank");
-  bankBtn.disabled = !S.bank_total;
-  bankBtn.title = S.bank_total ? "" : "Chưa đọc được kho caption viết sẵn";
+  bankBtn.disabled = !S.bank_total || S.bank_overused;
+  bankBtn.title = S.bank_overused ? "Các bài viết sẵn đã dùng quá nhiều lần, hãy ghép caption mới" : (S.bank_total ? "" : "Chưa đọc được kho caption viết sẵn");
   $("#c-queue").textContent = S.posts.filter(p => p.status === "approved" && inScope(p)).length;
   $("#c-posted").textContent = S.posts.filter(p => p.status === "posted" && inScope(p)).length;
   renderPick(); renderQueue(); renderImages(); renderTargets(); renderVideoPick(); renderVideos();
@@ -704,6 +704,12 @@ function card(p, idx) {
     <span>${targets.map(t => PLABEL[t] || t).join(" + ")}</span>${targets.filter(t => t !== "threads" && p.target_accounts && p.target_accounts[t]).map(t => `<span>${PLABEL[t] || t}: ${esc(platformAccountName(p.target_accounts[t]))}</span>`).join("")}${p.video ? "<span>video</span>" : ""}<span>tạo ${fmt(p.created_at)}</span></div>
     ${body}${results ? `<div class="row" style="font-size:12px;margin-top:8px;gap:6px">${results}</div>` : ""}${p.error ? `<div class="err">${esc(p.error)}</div>` : ""}<div class="row" style="margin-top:10px;clear:both">${btns}</div></div>`;
 }
+function autoSlotInputs(a) {
+  const vals = String(a.auto_slots || "").split(",").filter(Boolean);
+  return Array.from({length: 6}, (_, i) =>
+    `<input type="time" value="${esc(vals[i] || "")}" data-acc-slot="${a.id}" title="Khung ${i + 1}" style="width:112px">`
+  ).join("");
+}
 function renderAccounts() {
   const list = S.accounts || [];
   $("#acc-list").innerHTML = list.length ? list.map(a => `<div class="card">
@@ -717,9 +723,13 @@ function renderAccounts() {
       <label>Cách nhau (phút) <input type="number" min="0" value="${a.min_gap}" data-acc-f="min_gap" data-id="${a.id}" style="width:70px"></label>
     </div>
     <div class="acc-extra">
-      <label>Giờ đăng (giờ vàng)<input type="text" value="${esc(a.post_windows || "")}" data-acc-t="post_windows" data-id="${a.id}" placeholder="11:00-14:00,19:30-01:00"></label>
+      <label>Giờ vàng dự phòng (khi chưa đặt khung)<input type="text" value="${esc(a.post_windows || "")}" data-acc-t="post_windows" data-id="${a.id}" placeholder="11:00-14:00,19:30-01:00"></label>
       <label>Thẻ chủ đề (1 thẻ)<input type="text" value="${esc(a.topic_tag || "")}" data-acc-t="topic_tag" data-id="${a.id}" placeholder="CapCut"></label>
       <label>Tạm nghỉ đến hết ngày<input type="date" value="${esc(a.paused_until || "")}" data-acc-t="paused_until" data-id="${a.id}"></label>
+      <div style="grid-column:1/-1;margin-top:2px">
+        <div class="muted" style="font-size:13px;margin-bottom:4px">Khung giờ tự đăng — mỗi khung tối đa 1 bài/ngày (bỏ trống để dùng giờ vàng)</div>
+        <div class="row" style="gap:6px;flex-wrap:wrap">${autoSlotInputs(a)}</div>
+      </div>
       <label style="grid-column:1/-1">Bình luận đầu (tự đăng dưới mỗi bài, để link nhóm Zalo ở đây)<textarea data-acc-t="first_comment" data-id="${a.id}" placeholder="Nhóm hướng dẫn làm mẫu miễn phí: https://zalo.me/g/...">${esc(a.first_comment || "")}</textarea></label>
       <label class="row" style="flex-direction:row;gap:8px;align-items:center"><input type="checkbox" data-acc-blur="${a.id}" ${a.blur_auto ? "checked" : ""}> Tự làm mờ ảnh ở bài khoe kết quả</label>
       <div style="grid-column:1/-1">
@@ -760,6 +770,7 @@ document.addEventListener("click", async e => {
     if (a === "save-limits") {
       const v = {}; document.querySelectorAll(`input[data-id="${id}"][data-acc-f]`).forEach(i => v[i.dataset.accF] = +i.value);
       document.querySelectorAll(`[data-id="${id}"][data-acc-t]`).forEach(i => v[i.dataset.accT] = i.value);
+      v.auto_slots = [...document.querySelectorAll(`input[data-acc-slot="${id}"]`)].map(i => i.value).filter(Boolean).join(",");
       const blur = document.querySelector(`input[data-acc-blur="${id}"]`); if (blur) v.blur_auto = blur.checked ? 1 : 0;
       v.auto_targets = [...document.querySelectorAll(`input[data-acc-target="${id}"]:checked`)].map(i => i.value).join("|");
       await api("PUT", `/api/accounts/${id}`, v); toast("Đã lưu cài đặt."); load();

@@ -23,6 +23,8 @@ before(async () => {
   process.env.THREADS_STUDIO_CAPTION_FILE = path.join(DATA, "caption.md");
   process.env.THREADS_WAIT_MS = "0";
   process.env.THREADS_POLL_MS = "10";
+  process.env.THREADS_BANK_MAX_USES = "3";
+  process.env.THREADS_BANK_COOLDOWN_DAYS = "0";
   mock = await helpers.startMockThreads();
   process.env.THREADS_API_BASE = mock.base + "/v1.0";
   process.env.LITTERBOX_URL = mock.base + "/litterbox";
@@ -127,6 +129,26 @@ test("kho caption viết sẵn đọc được và không lặp bài đã dùng"
   const third = core.bankPick();
   assert.equal(third.recycled, true);
   assert.equal(third.title, bank[0].title, "dùng xong thì lấy lại bài cũ lâu nhất");
+  assert.equal(core.bankPick({ maxUses: 1 }), null, "bài đã dùng đủ số lần thì không lấy lại nữa");
+});
+
+test("khung giờ tự đăng: mỗi khung tối đa 1 bài/ngày", () => {
+  const aid = account({ label: "Khung giờ", auto_slots: "08:00,12:30,20:00" });
+  assert.deepEqual(core.parseSlots("20:00, 08:00;12:30,08:00"), [480, 750, 1200]);
+  assert.throws(() => core.parseSlots("24:00"), /không hợp lệ/);
+  assert.throws(() => core.parseSlots("8h"), /không đúng dạng/);
+
+  const early = core.slotState(core.getAccount(aid), new Date(2026, 11, 15, 7, 30));
+  assert.equal(early.due, false);
+  assert.equal(early.next, "08:00");
+
+  const morning = core.slotState(core.getAccount(aid), new Date(2026, 11, 15, 8, 5));
+  assert.equal(morning.due, true);
+  assert.equal(morning.label, "08:00");
+
+  post({ account_id: aid, status: "posted", text: "Bài đúng khung sáng.", created_at: "2026-12-15T08:05:00" });
+  assert.equal(core.slotState(core.getAccount(aid), new Date(2026, 11, 15, 8, 30)).due, false);
+  assert.equal(core.slotState(core.getAccount(aid), new Date(2026, 11, 15, 12, 31)).due, true);
 });
 
 test("sinh caption: mọi công thức đều ra bài đạt luật", () => {
@@ -324,4 +346,15 @@ test("tự học công thức từ số liệu và tạo bài tự động đạ
     for (const p of parts) assert.deepEqual(core.problems(p), [], p);
     assert.ok(Array.isArray(images));
   }
+});
+
+test("tài khoản chưa có token: báo lỗi rõ, không tạo bài và không đánh dấu thất bại", async () => {
+  const aid = account({ label: "Thiếu token", token: "", auto_mode: 1 });
+  const count = core.db().get("SELECT COUNT(*) AS c FROM posts").c;
+  await assert.rejects(() => core.autoPost(aid), /chưa có token/);
+  assert.equal(core.db().get("SELECT COUNT(*) AS c FROM posts").c, count);
+
+  const pid = post({ account_id: aid, text: "Bài chờ duyệt của tài khoản thiếu token." });
+  await assert.rejects(() => core.publishPost(pid), /chưa có token/);
+  assert.equal(core.db().get("SELECT status FROM posts WHERE id=?", [pid]).status, "approved");
 });
