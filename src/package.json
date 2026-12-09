@@ -23,6 +23,7 @@
     "scheduler": "node lib/scheduler.js",
     "scheduler:loop": "node lib/scheduler.js --loop",
     "test": "node --test test/*.test.js",
+    "sync:bank": "node scripts/sync-caption-bank.js",
     "auth:youtube": "node cli.js --auth youtube",
     "auth:tiktok": "node cli.js --auth tiktok",
     "auth:x": "node cli.js --auth x",

@@ -32,6 +32,8 @@ const CAPTION_FILE = (() => {
 const VIDEO_DIR = path.join(DATA_DIR, "kho_video");
 const VIDEO_EXT = new Set([".mp4", ".mov", ".webm", ".m4v"]);
 const PLATFORMS = require("./platformKeys");
+let BANK_FALLBACK = "";
+try { BANK_FALLBACK = require("./captionBank"); } catch { /* chưa chạy npm run sync:bank */ }
 
 const API = (process.env.THREADS_API_BASE || "https://graph.threads.net/v1.0").replace(/\/+$/, "");
 const WAIT_INITIAL_MS = parseInt(process.env.THREADS_WAIT_MS || "3000", 10);
@@ -500,10 +502,12 @@ function migrateOldLog() {
 // ---------------------------------------------------------------- caption
 
 function loadBank() {
-  /** Caption viết sẵn trong 02_Caption_tuyen_creator.md. */
-  if (!fs.existsSync(CAPTION_FILE)) return [];
+  /** Caption viết sẵn trong 02_Caption_tuyen_creator.md, hoặc bản nhúng sẵn khi deploy thiếu file. */
+  let content = "";
+  if (fs.existsSync(CAPTION_FILE)) content = fs.readFileSync(CAPTION_FILE, "utf8");
+  else if (typeof BANK_FALLBACK === "string") content = BANK_FALLBACK;
+  if (!content) return [];
   const caps = [];
-  const content = fs.readFileSync(CAPTION_FILE, "utf8");
   for (const block of content.split("\n### ").slice(1)) {
     const nl = block.indexOf("\n");
     const title = (nl >= 0 ? block.slice(0, nl) : block).trim();

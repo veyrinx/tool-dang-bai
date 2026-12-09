@@ -2,10 +2,7 @@
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "functions": {
     "src/server.js": {
-      "includeFiles": [
-        "node_modules/node-sqlite3-wasm/dist/node-sqlite3-wasm.wasm",
-        "02_Caption_tuyen_creator.md"
-      ]
+      "includeFiles": "node_modules/node-sqlite3-wasm/dist/node-sqlite3-wasm.wasm"
     }
   }
 }
