@@ -107,6 +107,14 @@ function getMasked() {
   return out;
 }
 
+function values(key) {
+  /** Trả giá trị thật để giao diện hiện lại khi người dùng bấm xem (chỉ dùng nội bộ). */
+  const defs = FIELDS[key] || [];
+  const out = {};
+  for (const def of defs) out[def.key] = rawValue(def);
+  return out;
+}
+
 function writeConfig(file, text) {
   fs.mkdirSync(core.DATA_DIR, { recursive: true });
   const value = text.endsWith("\n") ? text : text + "\n";
@@ -171,4 +179,4 @@ function clear(key) {
   return getMasked();
 }
 
-module.exports = { FIELDS, getMasked, fieldViews, normalize, save, clear };
+module.exports = { FIELDS, getMasked, values, fieldViews, normalize, save, clear };

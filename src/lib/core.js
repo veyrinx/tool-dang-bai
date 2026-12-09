@@ -20,14 +20,22 @@ const TOKEN_FILE = path.join(DATA_DIR, "token.txt");
 const IMAGE_DIR = path.join(DATA_DIR, "kho_anh");
 const IMGBB_KEY_FILE = path.join(DATA_DIR, "imgbb_key.txt");
 const OLD_LOG = path.join(DATA_DIR, "posted_log.json");
-const CAPTION_FILE = path.resolve(
-  process.env.THREADS_STUDIO_CAPTION_FILE || path.join(ROOT, "02_Caption_tuyen_creator.md")
-);
+const CAPTION_FILE = (() => {
+  if (process.env.THREADS_STUDIO_CAPTION_FILE) return path.resolve(process.env.THREADS_STUDIO_CAPTION_FILE);
+  const candidates = [
+    path.join(ROOT, "02_Caption_tuyen_creator.md"),
+    path.join(__dirname, "..", "02_Caption_tuyen_creator.md"),
+    path.join(process.cwd(), "02_Caption_tuyen_creator.md"),
+  ];
+  return candidates.find((p) => fs.existsSync(p)) || candidates[0];
+})();
 const VIDEO_DIR = path.join(DATA_DIR, "kho_video");
 const VIDEO_EXT = new Set([".mp4", ".mov", ".webm", ".m4v"]);
 const PLATFORMS = require("./platformKeys");
 
-const API = "https://graph.threads.net/v1.0";
+const API = (process.env.THREADS_API_BASE || "https://graph.threads.net/v1.0").replace(/\/+$/, "");
+const WAIT_INITIAL_MS = parseInt(process.env.THREADS_WAIT_MS || "3000", 10);
+const WAIT_POLL_MS = parseInt(process.env.THREADS_POLL_MS || "5000", 10);
 const LITTERBOX = process.env.LITTERBOX_URL || "https://litterbox.catbox.moe/resources/internals/api.php";
 const IMGBB_API = process.env.IMGBB_API || "https://api.imgbb.com/1/upload";
 const MAX_CHARS = 500;
@@ -557,12 +565,27 @@ function problems(text, hasImages = false) {
 }
 
 function bankPick() {
-  /** Lấy bài viết sẵn chưa từng dùng ở bất kỳ tài khoản nào, theo thứ tự trong file. */
-  const rows = db().all("SELECT text FROM posts");
+  /** Lấy bài viết sẵn chưa từng dùng ở bất kỳ tài khoản nào, theo thứ tự trong file.
+   * Khi đã dùng hết, lấy lại bài cũ lâu nhất để kho không bao giờ cạn. */
+  const rows = db().all("SELECT id, text FROM posts ORDER BY id DESC");
   const used = new Set(rows.map((r) => r.text));
   const usedFirst = new Set(rows.map((r) => firstLine(r.text)));
-  const fresh = loadBank().filter((c) => !used.has(c.text) && !usedFirst.has(firstLine(c.text)));
-  return fresh.length ? fresh[0] : null;
+  const bank = loadBank();
+  const fresh = bank.filter((c) => !used.has(c.text) && !usedFirst.has(firstLine(c.text)));
+  if (fresh.length) return fresh[0];
+  if (!bank.length) return null;
+  const lastUse = new Map();
+  for (const r of rows) {
+    const first = firstLine(r.text);
+    if (!lastUse.has(first)) lastUse.set(first, r.id);
+  }
+  let best = bank[0], bestId = Infinity;
+  for (const c of bank) {
+    const id = lastUse.get(firstLine(c.text));
+    const usedAt = id === undefined ? 0 : id;
+    if (usedAt < bestId) { best = c; bestId = usedAt; }
+  }
+  return { ...best, recycled: true };
 }
 
 function syncImages() {
@@ -771,7 +794,7 @@ async function me(token) {
 async function waitReady(containerId, token, timeout = 120) {
   /** Chờ Threads xử lý xong container (ảnh cần vài giây để tải về). */
   const start = Date.now();
-  await sleep(3000);
+  await sleep(WAIT_INITIAL_MS);
   while (true) {
     const info = await _call("GET", containerId, { fields: "status,error_message" }, token);
     const status = info.status;
@@ -780,7 +803,7 @@ async function waitReady(containerId, token, timeout = 120) {
       throw new PostError(`Threads không xử lý được bài: ${info.error_message || status}`);
     }
     if (Date.now() - start > timeout * 1000) throw new PostError("Threads xử lý bài quá lâu, thử đăng lại sau.");
-    await sleep(5000);
+    await sleep(WAIT_POLL_MS);
   }
 }
 

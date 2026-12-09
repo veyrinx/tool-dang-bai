@@ -1,6 +1,6 @@
 {
   "name": "threads-studio-node",
-  "version": "1.2.0",
+  "version": "1.2.5",
   "private": true,
   "description": "Threads Studio - bản web Node.js chạy nội bộ: soạn, duyệt, đăng bài Threads, Facebook, Instagram, X, LinkedIn, Pinterest, YouTube, TikTok, Telegram, Discord, Mastodon, Bluesky và webhook",
   "license": "UNLICENSED",

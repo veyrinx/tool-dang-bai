@@ -4,6 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Threads Studio</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23111111'/%3E%3Ctext x='32' y='46' font-size='38' text-anchor='middle' fill='%23ffffff' font-family='sans-serif'%3ET%3C/text%3E%3C/svg%3E">
 <style>
 :root{
   --bg:#f6f6f4; --panel:#ffffff; --ink:#1b1b1f; --muted:#6b6b73; --line:#e4e4e0;
@@ -243,7 +244,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
   <section id="tab-platforms" class="hidden">
     <div class="panel">
       <h2>Kênh đăng</h2>
-      <p class="muted" style="margin-top:-6px">Cấu hình từng kênh ngay bên dưới. Ô bí mật để trống nếu không muốn đổi; bấm <b>Lưu cấu hình</b> sau khi nhập. File gốc nằm trong thư mục dữ liệu: <code id="data-dir"></code></p>
+      <p class="muted" style="margin-top:-6px">Cấu hình từng kênh ngay bên dưới. Ô bí mật để trống nếu không muốn đổi; bấm <b>Lưu cấu hình</b> sau khi nhập. Bấm <b>Xem thông tin đã lưu</b> để hiện token/mật khẩu đã lưu. File gốc nằm trong thư mục dữ liệu: <code id="data-dir"></code></p>
       <div id="platforms"></div>
     </div>
     <div class="panel">
@@ -302,7 +303,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
       <div class="row" style="margin-top:10px">
         <button class="btn primary" id="btn-add-acc">Thêm tài khoản</button>
       </div>
-      <p class="muted" style="font-size:13px;margin-bottom:0">Token được kiểm tra ngay khi thêm. Tool không bao giờ hiện lại token sau khi lưu.</p>
+      <p class="muted" style="font-size:13px;margin-bottom:0">Token được kiểm tra ngay khi thêm. Bấm <b>Xem token</b> để hiện lại khi cần; thông tin chỉ nằm trên máy chạy tool.</p>
     </div>
   </section>
 </main>
@@ -311,7 +312,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
 
 <script>
 const $ = s => document.querySelector(s);
-let S = {posts: [], images: [], videos: [], platforms: {}, angles: [], bank_left: 0, platform_accounts: []};
+let S = {posts: [], images: [], videos: [], platforms: {}, angles: [], bank_left: 0, bank_total: 0, platform_accounts: [], secrets: null, secrets_allowed: true};
 let cur = {angle: "", images: [], targets: ["threads"], video: "", accounts: {}};
 let editing = null, editImages = [], editTargets = [], editVideo = "", editAccounts = {};
 
@@ -330,6 +331,38 @@ function toast(msg, bad) {
   document.body.appendChild(t); setTimeout(() => t.remove(), bad ? 7000 : 3500);
 }
 function busy(msg) { $("#busy-text").textContent = msg; $("#busy").classList.toggle("hidden", !msg); }
+async function loadSecrets() {
+  S.secrets = await api("GET", "/api/secrets");
+  return S.secrets;
+}
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    toast("Đã sao chép.");
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = text; ta.style.position = "fixed"; ta.style.opacity = "0";
+    document.body.appendChild(ta); ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { /* trình duyệt chặn */ }
+    ta.remove();
+    toast(ok ? "Đã sao chép." : "Trình duyệt chặn sao chép, hãy bôi đen rồi copy thủ công.", !ok);
+  }
+}
+function toggleReveal(box, prefix, values, btn) {
+  const showing = btn.dataset.showing === "1";
+  box.querySelectorAll(`[data-${prefix}][data-secret]`).forEach(el => {
+    if (showing) {
+      el.value = "";
+      if (el.tagName === "INPUT") el.type = "password";
+    } else {
+      el.value = values[el.dataset[prefix]] || "";
+      if (el.tagName === "INPUT") el.type = "text";
+    }
+  });
+  btn.dataset.showing = showing ? "0" : "1";
+  btn.textContent = showing ? "Xem thông tin đã lưu" : "Ẩn thông tin đã lưu";
+}
 function esc(s) { return (s ?? "").toString().replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c])); }
 function fmt(ts) { if (!ts) return ""; const d = new Date(ts); return d.toLocaleString("vi-VN", {hour:"2-digit", minute:"2-digit", day:"2-digit", month:"2-digit"}); }
 function n(v) { return v == null ? "–" : Number(v).toLocaleString("vi-VN"); }
@@ -406,11 +439,24 @@ function videoOptions(selected) {
 }
 
 // ---------- tabs
+let booting = true, autoLoadTimer = null, lastAutoLoad = 0;
+function autoLoad() {
+  /** Tự làm mới dữ liệu khi chuyển tab hoặc quay lại cửa sổ, tránh phải tải lại trang. */
+  if (booting) return;
+  const now = Date.now();
+  if (now - lastAutoLoad < 800) return;
+  lastAutoLoad = now;
+  clearTimeout(autoLoadTimer);
+  autoLoadTimer = setTimeout(() => load().catch(e => toast(e.message, true)), 120);
+}
 document.querySelectorAll("#tabs button").forEach(b => b.onclick = () => {
   document.querySelectorAll("#tabs button").forEach(x => x.classList.toggle("on", x === b));
   document.querySelectorAll("main > section").forEach(s => s.classList.toggle("hidden", s.id !== "tab-" + b.dataset.tab));
   try { localStorage.setItem("tab", b.dataset.tab); } catch (e) {}
+  autoLoad();
 });
+window.addEventListener("focus", autoLoad);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) autoLoad(); });
 
 // ---------- nhiều tài khoản
 let curAcc = (() => { try { return localStorage.getItem("acc") || "all"; } catch (e) { return "all"; } })();
@@ -457,7 +503,10 @@ async function load() {
   if (sel.options.length === 1) S.angles.forEach(a => sel.add(new Option(a, a)));
   const ss = $("#style");
   if (!ss.options.length) S.styles.forEach(s => ss.add(new Option("Công thức: " + s, s)));
-  $("#bank-left").textContent = `(còn ${S.bank_left})`;
+  $("#bank-left").textContent = S.bank_left ? `(còn ${S.bank_left})` : (S.bank_total ? "(dùng lại bài cũ)" : "(kho trống)");
+  const bankBtn = $("#btn-bank");
+  bankBtn.disabled = !S.bank_total;
+  bankBtn.title = S.bank_total ? "" : "Chưa đọc được kho caption viết sẵn";
   $("#c-queue").textContent = S.posts.filter(p => p.status === "approved" && inScope(p)).length;
   $("#c-posted").textContent = S.posts.filter(p => p.status === "posted" && inScope(p)).length;
   renderPick(); renderQueue(); renderImages(); renderTargets(); renderVideoPick(); renderVideos();
@@ -533,7 +582,14 @@ $("#btn-gen").onclick = async () => {
     setText(r.text, r.angle, r.images, r.parts);
   } catch (e) { toast(e.message, true); }
 };
-$("#btn-bank").onclick = async () => { try { const r = await api("POST", "/api/bank"); setText(r.text, r.angle, r.images); } catch (e) { toast(e.message, true); } };
+$("#btn-bank").onclick = async () => {
+  try {
+    const r = await api("POST", "/api/bank");
+    if (r.empty) return toast(r.error || "Kho caption viết sẵn đang trống.", true);
+    if (r.recycled) toast("Kho đã dùng hết, lấy lại bài cũ lâu nhất.");
+    setText(r.text, r.angle, r.images);
+  } catch (e) { toast(e.message, true); }
+};
 $("#btn-rand").onclick = async () => {
   if (!S.images.length) return toast("Kho ảnh đang trống, thêm ảnh trước nhé.", true);
   const r = await api("POST", "/api/random-images"); cur.images = r.images; renderPick(); renderPreview(); runCheck();
@@ -672,10 +728,15 @@ function renderAccounts() {
       </div>
     </div>
     ${a.paused_until && a.paused_until >= new Date().toISOString().slice(0, 10) ? `<div class="err" style="margin-bottom:8px">Đang tạm nghỉ tới hết ngày ${esc(a.paused_until)}, lịch sẽ không đăng tài khoản này.</div>` : ""}
+    <div class="row hidden" data-token-row="${a.id}" style="margin-bottom:8px">
+      <input readonly data-token="${a.id}" placeholder="Bấm Xem token để hiện" style="flex:1;font-family:monospace;font-size:12px">
+      <button class="btn" data-copy-token="${a.id}">Sao chép</button>
+    </div>
     <div class="row">
       <button class="btn" data-acc="save-limits" data-id="${a.id}">Lưu cài đặt</button>
       <button class="btn" data-acc="toggle" data-id="${a.id}">${a.enabled ? "Tắt tài khoản" : "Bật tài khoản"}</button>
       <button class="btn" data-acc="rename" data-id="${a.id}">Đổi tên</button>
+      <button class="btn" data-acc="show-token" data-id="${a.id}" ${S.secrets_allowed ? "" : "disabled title='Bản chạy công khai không cho xem lại token'"}>Xem token</button>
       <button class="btn" data-acc="retoken" data-id="${a.id}">Đổi token</button>
       <button class="btn danger" data-acc="delete" data-id="${a.id}" ${a.posted ? "disabled title='Đã có bài đăng, chỉ có thể tắt'" : ""}>Xoá</button>
     </div></div>`).join("") : `<div class="empty">Chưa có tài khoản nào.</div>`;
@@ -707,6 +768,20 @@ document.addEventListener("click", async e => {
     } else if (a === "rename") {
       const name = prompt("Tên gợi nhớ mới:", acc.label || acc.username);
       if (name !== null) { await api("PUT", `/api/accounts/${id}`, {label: name}); load(); }
+    } else if (a === "show-token") {
+      const row = document.querySelector(`[data-token-row="${id}"]`);
+      const input = document.querySelector(`[data-token="${id}"]`);
+      if (row.classList.contains("hidden")) {
+        const sec = await loadSecrets();
+        input.value = (sec.accounts || {})[id] || "";
+        row.classList.remove("hidden");
+        b.textContent = "Ẩn token";
+        input.focus(); input.select();
+      } else {
+        input.value = "";
+        row.classList.add("hidden");
+        b.textContent = "Xem token";
+      }
     } else if (a === "retoken") {
       const t = prompt(`Dán token mới của @${acc.username}:`);
       if (t) { await api("PUT", `/api/accounts/${id}`, {token: t}); toast("Đã đổi token."); load(); }
@@ -714,6 +789,22 @@ document.addEventListener("click", async e => {
       if (confirm(`Xoá tài khoản @${acc.username} khỏi tool? Các bài nháp và đã duyệt của tài khoản này sẽ bị xoá.`)) {
         await api("DELETE", `/api/accounts/${id}`); toast("Đã xoá tài khoản."); load();
       }
+    }
+  } catch (err) { toast(err.message, true); }
+});
+document.addEventListener("click", e => {
+  const b = e.target.closest("button[data-copy-token]"); if (!b) return;
+  const input = document.querySelector(`[data-token="${b.dataset.copyToken}"]`);
+  if (input && input.value) copyText(input.value);
+});
+document.addEventListener("click", async e => {
+  const b = e.target.closest("button[data-preveal],button[data-pareveal]"); if (!b) return;
+  try {
+    const sec = await loadSecrets();
+    if (b.dataset.preveal) {
+      toggleReveal(b.closest("[data-pcard]"), "pf", (sec.platform_configs || {})[b.dataset.preveal] || {}, b);
+    } else {
+      toggleReveal(b.closest(".pcfg"), "paf", (sec.platform_accounts || {})[b.dataset.pareveal] || {}, b);
     }
   } catch (err) { toast(err.message, true); }
 });
@@ -843,7 +934,7 @@ vdrop.addEventListener("drop", e => uploadVideos(e.dataTransfer.files));
 function platformField(f, attr = "pf") {
   const label = `${esc(f.label)}${f.secret && f.set ? ' <span class="muted">(đã lưu)</span>' : ""}`;
   const ph = esc(f.placeholder || "");
-  const common = `data-${attr}="${esc(f.key)}"`;
+  const common = `data-${attr}="${esc(f.key)}"${f.secret ? ' data-secret="1"' : ""}`;
   let input;
   if (f.type === "select") {
     const opts = (f.options || []).map(o =>
@@ -880,6 +971,7 @@ function platformAccountBlock(k, a) {
       <label class="row" style="flex-direction:row;align-items:center;gap:8px"><input type="checkbox" data-paenabled ${a.enabled ? "checked" : ""}> Bật tài khoản này</label>
       ${(a.fields || []).map(f => platformField(f, "paf")).join("")}
       <div class="pactions"><button class="btn primary" data-pasave="${a.id}" data-platform="${k}">Lưu tài khoản</button>
+      <button class="btn" data-pareveal="${a.id}" ${S.secrets_allowed ? "" : "disabled"} title="${S.secrets_allowed ? "" : "Bản chạy công khai không cho xem lại token"}">Xem thông tin đã lưu</button>
       <button class="btn danger" data-padel="${a.id}" data-platform="${k}">Xoá tài khoản</button></div>
     </div></details>`;
 }
@@ -904,6 +996,7 @@ function renderPlatforms() {
       ${fields.length ? `<div class="muted" style="font-size:13px;margin-top:10px">Tài khoản mặc định (file chung)</div>
         <div class="pcfg">${fields.map(f => platformField(f, "pf")).join("")}
         <div class="pactions"><button class="btn primary" data-psave="${k}">Lưu cấu hình</button>
+        <button class="btn" data-preveal="${k}" ${S.secrets_allowed ? "" : "disabled"} title="${S.secrets_allowed ? "" : "Bản chạy công khai không cho xem lại token"}">Xem thông tin đã lưu</button>
         <button class="btn danger" data-pclear="${k}">Xoá cấu hình</button></div></div>` : ""}
       ${k !== "threads" ? `<div class="muted" style="font-size:13px;margin-top:12px">Tài khoản riêng của kênh</div>
         ${accounts.map(a => platformAccountBlock(k, a)).join("")}
@@ -1043,6 +1136,8 @@ function renderStats() {
 
 // ---------- khởi động
 try { const t = localStorage.getItem("tab"); if (t) document.querySelector(`#tabs button[data-tab="${t}"]`)?.click(); } catch (e) {}
+booting = false;
+lastAutoLoad = Date.now();
 load().catch(e => toast(e.message, true));
 </script>
 </body>

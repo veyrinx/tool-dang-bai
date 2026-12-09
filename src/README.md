@@ -18,13 +18,14 @@ Ngoài Threads, Facebook Page, YouTube, TikTok, bản Node còn đăng được 
 Cần **Node.js 20 trở lên**.
 
 ```bash
-cd src
+cd node
 npm install
 npm start
 ```
 
 Mở http://127.0.0.1:5050. Lần đầu chạy, tool tự tạo thư mục dữ liệu và `data.db`.
 
+Trên Windows có thể bấm đúp `Mo_Tool_Node.bat` ở thư mục gốc repo.
 
 ## Chạy trong mạng nội bộ (LAN)
 
@@ -40,7 +41,7 @@ Máy khác trong LAN mở `http://<IP-máy-chạy>:5050`. Lưu ý:
 
 ## Dữ liệu
 
-Mặc định: `<repo>/data/` (ngoài mã nguồn, ngang hàng với thư mục `src/`).
+Mặc định: `<repo>/data/` (ngoài mã nguồn).
 
 | Thư mục / file | Nội dung |
 | --- | --- |
@@ -61,8 +62,6 @@ Mặc định: `<repo>/data/` (ngoài mã nguồn, ngang hàng với thư mục 
 | `bluesky_handle.txt`, `bluesky_app_password.txt`, `bluesky_pds.txt` | Bluesky |
 | `webhook_url.txt`, `webhook_secret.txt` | Webhook tổng quát |
 | `run_log.txt` | log lịch tự đăng |
-
-File caption mặc định là `<repo>/02_Caption_tuyen_creator.md`. Nếu để file ở chỗ khác, đặt biến `THREADS_STUDIO_CAPTION_FILE`.
 
 Đổi thư mục dữ liệu:
 
@@ -117,8 +116,10 @@ node cli.js --auth pinterest --manual
 | Webhook | `webhook_url.txt`, tùy chọn `webhook_secret.txt` | Gửi JSON kèm chữ ký HMAC-SHA256 ở header `X-Threads-Studio-Signature` |
 
 Cũng có thể nhập cấu hình ngay trong tab **Kênh** của giao diện: mỗi nền tảng có form riêng,
-ô bí mật chỉ hiện trạng thái "đã lưu" (để trống nếu không đổi), nút **Xoá cấu hình** xoá các file
-của kênh đó. Token OAuth vẫn lấy bằng `--auth` hoặc dán JSON ở ô nâng cao.
+ô bí mật chỉ hiện trạng thái "đã lưu" (để trống nếu không đổi), nút **Xem thông tin đã lưu** hiện lại
+token/mật khẩu đã lưu, nút **Xoá cấu hình** xoá các file của kênh đó. Token OAuth vẫn lấy bằng `--auth`
+hoặc dán JSON ở ô nâng cao. Tab **Tài khoản** cũng có nút **Xem token** cho từng tài khoản Threads.
+Thông tin đăng nhập chỉ nên xem trên máy tin cậy; API trạng thái vẫn che các giá trị này.
 
 Mỗi nền tảng (trừ Threads) có thể lưu **nhiều tài khoản** ngay trong tab Kênh: mở **+ Thêm tài khoản**,
 nhập nhãn và cấu hình, tick **Bật tài khoản này**. Khi soạn hoặc sửa bài, chọn tài khoản tương ứng ở
@@ -205,6 +206,8 @@ node cli.js [tùy chọn]
 | `BLUESKY_HANDLE`, `BLUESKY_APP_PASSWORD`, `BLUESKY_PDS` | Thay cho file Bluesky; PDS mặc định `https://bsky.social` |
 | `WEBHOOK_URL`, `WEBHOOK_SECRET` | Thay cho file webhook |
 | `LITTERBOX_URL`, `IMGBB_API` | Đổi dịch vụ lưu ảnh/video tạm (dùng khi test) |
+| `THREADS_API_BASE` | Đổi Threads Graph API base, mặc định `https://graph.threads.net/v1.0` (dùng khi test mock) |
+| `THREADS_WAIT_MS`, `THREADS_POLL_MS` | Thời gian chờ container Threads xử lý, mặc định `3000` / `5000` ms (test đặt `0` / `10`) |
 | `GRAPH_BASE`, `X_API_BASE`, `LINKEDIN_API_BASE`, `PINTEREST_API_BASE`, `TELEGRAM_API_BASE`, `TIKTOK_API_BASE` | Đổi API base (dùng khi test mock) |
 
 ## Kiểm thử
@@ -213,9 +216,15 @@ node cli.js [tùy chọn]
 npm test
 ```
 
-Test dùng mock HTTP server, không gọi Internet và không cần token thật: kiểm tra registry 13 nền tảng,
-điều kiện ảnh/video/giới hạn ký tự, và luồng đăng của Facebook, X, LinkedIn, Pinterest, Telegram,
-Discord, Mastodon, Bluesky, webhook.
+Test dùng mock HTTP server, không gọi Internet và không cần token thật:
+
+- `test/platforms.test.js`: registry 13 nền tảng, điều kiện ảnh/video/giới hạn ký tự và luồng đăng
+  Facebook, X, LinkedIn, Pinterest, Telegram, Discord, Mastodon, Bluesky, webhook.
+- `test/core.test.js`: luật caption, chuẩn hoá viết tắt/câu kêu gọi, giờ đăng và ngày nghỉ, tài khoản,
+  giới hạn đăng, sinh caption mọi công thức, đăng Threads (chữ, ảnh, album, chuỗi bài, bình luận đầu,
+  thẻ chủ đề bị từ chối), đăng nhiều kênh có thử lại, số liệu và tự học công thức.
+- `test/api.test.js`: API HTTP của server — trạng thái, tài khoản, cài đặt, sinh/kiểm tra caption,
+  upload và xoá ảnh/video, tạo/duyệt/đăng/xoá bài, cập nhật số liệu, cấu hình kênh và nhiều tài khoản kênh.
 
 ## API
 

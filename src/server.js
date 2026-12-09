@@ -22,6 +22,7 @@ const { secureFilename, openBrowser } = require("./lib/util");
 
 const HOST = process.env.HOST || "127.0.0.1";
 const PORT = parseInt(process.env.PORT || "5050", 10);
+const PUBLIC_DEPLOY = !!process.env.VERCEL || process.env.THREADS_STUDIO_DISABLE_SECRET_REVEAL === "1";
 const PUBLIC_DIR = path.join(__dirname, "public");
 const IMG_EXT = new Set([".jpg", ".jpeg", ".png", ".webp", ".gif", ".bmp"]);
 const MAX_UPLOAD_MB = parseInt(process.env.MAX_UPLOAD_MB || "4096", 10);
@@ -158,12 +159,28 @@ app.get("/api/state", (req, res) => {
     posts, images, videos: core.listVideos(),
     platforms: platforms.platformStatus(), platform_configs: platformConfig.getMasked(),
     platform_accounts: platformAccounts.list(), data_dir: core.DATA_DIR,
-    bank_left: bankLeft, angles: Object.keys(generator.ANGLES), styles: generator.STYLES,
+    bank_left: bankLeft, bank_total: core.loadBank().length,
+    secrets_allowed: !PUBLIC_DEPLOY,
+    angles: Object.keys(generator.ANGLES), styles: generator.STYLES,
     accounts, max_images: core.MAX_IMAGES,
   });
 });
 
 // ---------------------------------------------------------------- tài khoản
+
+app.get("/api/secrets", (req, res) => {
+  /** Chỉ trả khi người dùng bấm xem trong giao diện; API trạng thái vẫn che bí mật.
+   * Trên bản deploy công khai thì chặn để không lộ token cho người lạ. */
+  if (PUBLIC_DEPLOY) return res.status(403).json({ error: "Bản chạy công khai không cho xem lại token. Chạy tool trên máy để xem." });
+  res.set("Cache-Control", "no-store");
+  const accounts = {};
+  for (const a of core.listAccounts(true)) accounts[a.id] = a.token || "";
+  const platform_configs = {};
+  for (const key of Object.keys(platformConfig.FIELDS)) platform_configs[key] = platformConfig.values(key);
+  const platform_accounts = {};
+  for (const a of platformAccounts.list()) platform_accounts[a.id] = platformAccounts.values(a.id);
+  res.json({ accounts, platform_configs, platform_accounts });
+});
 
 app.get("/api/accounts", (req, res) => {
   res.json({ accounts: core.listAccounts() });
@@ -202,8 +219,8 @@ app.post("/api/generate", (req, res) => {
 
 app.post("/api/bank", (req, res) => {
   const c = core.bankPick();
-  if (!c) return sendFail(res, "Kho caption viết sẵn đã dùng hết. Nhắn Claude viết thêm đợt mới.");
-  res.json({ angle: c.title, text: c.text, images: core.randomImages() });
+  if (!c) return res.json({ empty: true, error: "Kho caption viết sẵn đang trống. Kiểm tra file 02_Caption_tuyen_creator.md." });
+  res.json({ angle: c.title, text: c.text, images: core.randomImages(), recycled: !!c.recycled });
 });
 
 app.post("/api/random-images", (req, res) => {
@@ -449,6 +466,7 @@ app.delete("/api/videos/:name", (req, res) => {
 
 // ---------------------------------------------------------------- giao diện + lỗi
 
+app.get("/favicon.ico", (req, res) => res.status(204).end());
 app.use(express.static(PUBLIC_DIR));
 
 app.use((err, req, res, next) => {

@@ -59,6 +59,12 @@ function getRow(id) {
   return core.db().get("SELECT * FROM platform_accounts WHERE id=?", [Number(id) || 0]);
 }
 
+function values(id) {
+  /** Giá trị thật của một tài khoản kênh, dùng cho nút xem thông tin đã lưu trong giao diện. */
+  const row = getRow(id);
+  return row ? parseConfig(row.config) : {};
+}
+
 function list(platform = null) {
   const rows = platform
     ? core.db().all("SELECT * FROM platform_accounts WHERE platform=? ORDER BY id", [platform])
@@ -149,4 +155,4 @@ function resolve(platform, id) {
   return { files, onChange, label: row.label || `#${id}` };
 }
 
-module.exports = { REQUIRED, list, getRow, save, remove, problems, resolve };
+module.exports = { REQUIRED, list, getRow, values, save, remove, problems, resolve };
